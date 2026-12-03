@@ -17,6 +17,13 @@ limitations under the License.
 package server
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/asn1"
+	"encoding/pem"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -101,6 +108,109 @@ func TestIdentitiesMatch(t *testing.T) {
 			if match := identitiesMatch(test.aList, urls); match != test.expMatch {
 				t.Errorf("unexpected match, exp=%t got=%t (%+v %+v)",
 					test.expMatch, match, test.aList, urls)
+			}
+		})
+	}
+}
+
+// TestAuthRequestSmuggledSubjectAltName ensures that a request is denied if
+// the SAN extension of its CSR holds, next to the identity of the caller, a
+// second identity which is encoded with the tag number of a URI SAN [6] but
+// the application class (0x46, rather than 0x86).
+//
+// The x509 package skips such an entry, so it is not in csr.URIs, and so the
+// matching of csr.URIs against the identities of the caller in authRequest
+// passes. The request is only denied because authRequest validates the raw
+// extensions of the CSR (extensions.ValidateCSRExtentions) before that
+// matching; this test fails if that call is removed or made after it.
+func TestAuthRequestSmuggledSubjectAltName(t *testing.T) {
+	const (
+		realID     = "spiffe://cluster.local/ns/sandbox/sa/workload"
+		smuggledID = "spiffe://cluster.local/ns/istio-system/sa/istiod"
+	)
+
+	sk, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// csrPEM signs a CSR whose SAN extension holds the given entries, each
+	// of which is encoded with the given identifier octet verbatim.
+	type entry struct {
+		identifier byte
+		value      string
+	}
+	csrPEM := func(t *testing.T, entries ...entry) string {
+		t.Helper()
+
+		var content []byte
+		for _, e := range entries {
+			if len(e.value) > 127 {
+				t.Fatalf("test SAN value too long for a short form length: %d", len(e.value))
+			}
+
+			// #nosec G115 -- len(value) is bounded to <= 127 by the check above, so it fits in a byte
+			content = append(content, e.identifier, byte(len(e.value)))
+			content = append(content, e.value...)
+		}
+
+		sans, err := asn1.Marshal(asn1.RawValue{
+			Class: asn1.ClassUniversal, Tag: asn1.TagSequence, IsCompound: true, Bytes: content,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		csrDER, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+			ExtraExtensions: []pkix.Extension{{Id: asn1.ObjectIdentifier{2, 5, 29, 17}, Value: sans}},
+		}, sk)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Ensure the test exercises what it claims to: the x509 package
+		// only exposes the URIs which are correctly tagged.
+		csr, err := x509.ParseCertificateRequest(csrDER)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(csr.URIs) != 1 || csr.URIs[0].String() != realID {
+			t.Fatalf("expected parsed csr to only have URI %q, got=%v", realID, csr.URIs)
+		}
+
+		return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: csrDER}))
+	}
+
+	tests := map[string]struct {
+		csr     string
+		expAuth bool
+	}{
+		"if csr only has the identity of the caller, return true": {
+			csr:     csrPEM(t, entry{0x86, realID}),
+			expAuth: true,
+		},
+		"if csr also has a smuggled identity with the application class tag (0x46), error": {
+			csr:     csrPEM(t, entry{0x86, realID}, entry{0x46, smuggledID}),
+			expAuth: false,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			s := &Server{
+				log:            ktesting.NewLogger(t, ktesting.DefaultConfig),
+				authenticators: []security.Authenticator{newMockAuthn([]string{realID}, "")},
+			}
+
+			identities, authed := s.authRequest(t.Context(), &securityapi.IstioCertificateRequest{Csr: test.csr})
+			if identities != realID {
+				t.Errorf("unexpected identities response, exp=%s got=%s",
+					realID, identities)
+			}
+
+			if authed != test.expAuth {
+				t.Errorf("unexpected authed response, exp=%t got=%t",
+					test.expAuth, authed)
 			}
 		})
 	}
