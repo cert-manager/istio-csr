@@ -21,7 +21,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/asn1"
+	"errors"
 	"fmt"
+	"net/url"
+	"slices"
 
 	utilerrors "k8s.io/apimachinery/pkg/util/errors"
 )
@@ -38,6 +41,10 @@ const (
 	//      uniformResourceIdentifier       [6]     IA5String,
 	// }
 	asn1TagURI = 6
+
+	// IA5String holds 7 bit characters only, so any byte with the high bit set
+	// is not a valid encoding of a URI GeneralName.
+	maxIA5Byte = 0x7f
 )
 
 var (
@@ -65,10 +72,24 @@ func ValidateCSRExtentions(csr *x509.CertificateRequest) error {
 		el = append(el, fmt.Errorf("forbidden extensions: %v", csr.Extensions))
 	}
 
+	var (
+		rawURIs  []string
+		sanCount int
+		sanErr   bool
+	)
+
 	for _, extension := range csr.Extensions {
 		switch {
 		case extension.Id.Equal(oidExtensionSubjectAltName):
-			el = append(el, validateSubjectAltNameExtension(extension))
+			sanCount++
+
+			uris, err := validateSubjectAltNameExtension(extension)
+			if err != nil {
+				el = append(el, err)
+				sanErr = true
+				continue
+			}
+			rawURIs = append(rawURIs, uris...)
 
 		case extension.Id.Equal(oidExtensionKeyUsage):
 			el = append(el, validateKeyUsageExtension(extension.Value))
@@ -81,7 +102,54 @@ func ValidateCSRExtentions(csr *x509.CertificateRequest) error {
 		}
 	}
 
+	// A request carrying more than one SAN extension is ambiguous; parsers
+	// disagree over whether the names are merged or whether one extension wins.
+	if sanCount > 1 {
+		el = append(el, fmt.Errorf("multiple san extensions: %d", sanCount))
+	}
+
+	// Only cross check the names when they all decoded, otherwise fail
+	if !sanErr {
+		el = append(el, validateURIsMatchParsed(rawURIs, csr.URIs))
+	}
+
 	return utilerrors.NewAggregate(el)
+}
+
+// validateURIsMatchParsed ensures the URI SANs decoded from the raw extension
+// are exactly those which the x509 package surfaced on the request.
+//
+// Callers authorize a request by comparing the authenticated identities against
+// csr.URIs, so any name which only one of the two decoders sees is an identity
+// that can reach the signed certificate without ever having been authorized.
+// Signers which copy the requested SAN extension through verbatim would then
+// emit a certificate carrying it.
+func validateURIsMatchParsed(raw []string, parsed []*url.URL) error {
+	got := make([]string, 0, len(raw))
+	for _, uri := range raw {
+		// Parse with the same parser the x509 package uses, so that both lists
+		// are canonicalized identically and only genuine differences remain.
+		u, err := url.Parse(uri)
+		if err != nil {
+			return fmt.Errorf("failed to parse uri san %q: %s", uri, err)
+		}
+
+		got = append(got, u.String())
+	}
+
+	want := make([]string, 0, len(parsed))
+	for _, uri := range parsed {
+		want = append(want, uri.String())
+	}
+
+	slices.Sort(got)
+	slices.Sort(want)
+
+	if !slices.Equal(got, want) {
+		return fmt.Errorf("uri sans in raw extension do not match parsed uri sans: %v != %v", got, want)
+	}
+
+	return nil
 }
 
 // validateKeyUsageExtension validates that the passed extension value contains
@@ -134,22 +202,24 @@ func validateExtendedKeyUsageExtension(extension pkix.Extension) error {
 
 // validateSubjectAltNameExtension validates that the passed extension is a
 // correctly encoded URI SAN, and is no other SAN type
-func validateSubjectAltNameExtension(ext pkix.Extension) error {
+func validateSubjectAltNameExtension(ext pkix.Extension) ([]string, error) {
 	if !ext.Id.Equal(oidExtensionSubjectAltName) {
-		return fmt.Errorf("extension is not a SAN type: %s", ext.Id)
+		return nil, fmt.Errorf("extension is not a SAN type: %s", ext.Id)
 	}
 
 	var sequence asn1.RawValue
 	if rest, err := asn1.Unmarshal(ext.Value, &sequence); err != nil {
-		return fmt.Errorf("failed to unmarshal san extension: %v", err)
+		return nil, fmt.Errorf("failed to unmarshal san extension: %v", err)
 	} else if len(rest) != 0 {
-		return fmt.Errorf("san extension incorrectly encoded: %v", ext.Value)
+		return nil, fmt.Errorf("san extension incorrectly encoded: %v", ext.Value)
 	}
 
 	// Check the rawValue is a sequence.
 	if !sequence.IsCompound || sequence.Tag != asn1.TagSequence || sequence.Class != asn1.ClassUniversal {
-		return fmt.Errorf("san extension is incorrectly encoded: %v", ext.Value)
+		return nil, fmt.Errorf("san extension is incorrectly encoded: %v", ext.Value)
 	}
+
+	var uris []string
 
 	for bytes := sequence.Bytes; len(bytes) > 0; {
 		var (
@@ -159,14 +229,35 @@ func validateSubjectAltNameExtension(ext pkix.Extension) error {
 
 		bytes, err = asn1.Unmarshal(bytes, &rawValue)
 		if err != nil {
-			return err
+			return nil, err
 		}
 
 		// Only URI SANs are permitted for istio certificates
-		if rawValue.Tag != asn1TagURI {
-			return fmt.Errorf("non uri san extension given: %s", rawValue.Bytes)
+		// A uniformResourceIdentifier is "[6] IA5String", which is a context
+		// specific, primitive value with tag number 6. The tag number alone is
+		// not enough to identify one: a value in another class (application,
+		// 0x46) or a constructed value (0xa6) carries the same tag number, but
+		// is skipped as unknown by the x509 package. Such a name would be
+		// invisible to any authorization performed against csr.URIs whilst
+		// still being present in the request.
+		if rawValue.Class != asn1.ClassContextSpecific || rawValue.IsCompound || rawValue.Tag != asn1TagURI {
+			return nil, fmt.Errorf("non uri san extension given: class=%d compound=%t tag=%d value=%q",
+				rawValue.Class, rawValue.IsCompound, rawValue.Tag, rawValue.Bytes)
 		}
+
+		for _, b := range rawValue.Bytes {
+			if b > maxIA5Byte {
+				return nil, fmt.Errorf("uri san is not a valid IA5String: %q", rawValue.Bytes)
+			}
+		}
+
+		uris = append(uris, string(rawValue.Bytes))
 	}
 
-	return nil
+	// GeneralNames ::= SEQUENCE SIZE (1..MAX) OF GeneralName, so at least one name must be present.
+	if len(uris) == 0 {
+		return nil, errors.New("san extension contains no uri names")
+	}
+
+	return uris, nil
 }

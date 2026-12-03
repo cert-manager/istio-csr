@@ -104,7 +104,11 @@ func (s *Server) authRequest(ctx context.Context, icr *securityapi.IstioCertific
 		return identities, false
 	}
 
-	// ensure csr extensions are valid
+	// ensure csr extensions are valid. This MUST run before the csr.URIs match
+	// below: ValidateCSRExtentions rejects any CSR whose raw SAN extension
+	// encodes URIs the x509 parser did not surface in csr.URIs, which is what
+	// makes matching against csr.URIs safe. Reordering or bypassing this check,
+	// or matching csr.URIs on an earlier path, re-opens SAN smuggling.
 	if err := extensions.ValidateCSRExtentions(csr); err != nil {
 		log.Error(err, "forbidden extensions")
 		return identities, false
