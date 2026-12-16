@@ -4,7 +4,6 @@ metadata:
   namespace: istio-system
 spec:
   profile: "demo"
-  hub: docker.io/istio
   meshConfig:
     trustDomain: foo.bar
   values:
