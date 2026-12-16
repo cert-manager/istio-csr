@@ -4,7 +4,6 @@ metadata:
   namespace: istio-system
 spec:
   profile: "demo"
-  hub: gcr.io/istio-release
   meshConfig:
     trustDomain: foo.bar
   values:
