@@ -139,10 +139,8 @@ func (dicp *DynamicIstiodCertProvisioner) handleNewIssuer(issuerRef *cmmeta.Issu
 
 	dicp.reconcileChan <- event.GenericEvent{
 		Object: &cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      dicp.opts.CertificateName,
-				Namespace: dicp.opts.CertificateNamespace,
-			},
+			Name:      dicp.opts.CertificateName,
+			Namespace: dicp.opts.CertificateNamespace,
 		},
 	}
 }
@@ -166,10 +164,8 @@ func (dicp *DynamicIstiodCertProvisioner) AddControllersToManager(mgr manager.Ma
 	b.WatchesRawSource(source.Channel(dicp.reconcileChan, handler.EnqueueRequestsFromMapFunc(
 		func(context.Context, client.Object) []reconcile.Request {
 			return []reconcile.Request{ctrl.Request{
-				NamespacedName: types.NamespacedName{
-					Name:      dicp.opts.CertificateName,
-					Namespace: dicp.opts.CertificateNamespace,
-				},
+				Name:      dicp.opts.CertificateName,
+				Namespace: dicp.opts.CertificateNamespace,
 			}}
 		})))
 
@@ -229,12 +225,10 @@ func (dicp *DynamicIstiodCertProvisioner) Reconcile(ctx context.Context, req ctr
 		}
 
 		cert := cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:        req.Name,
-				Namespace:   req.Namespace,
-				Annotations: dicp.opts.AdditionalAnnotations,
-			},
-			Spec: desiredSpec,
+			Name:        req.Name,
+			Namespace:   req.Namespace,
+			Annotations: dicp.opts.AdditionalAnnotations,
+			Spec:        desiredSpec,
 		}
 
 		_, err = dicp.certManagerClient.Create(ctx, &cert, metav1.CreateOptions{})

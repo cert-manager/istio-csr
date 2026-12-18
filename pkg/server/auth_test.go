@@ -343,11 +343,9 @@ func TestAuthRequestImpersonation(t *testing.T) {
 			var pods []runtime.Object
 			for _, p := range test.pods {
 				pods = append(pods, &v1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      p.name,
-						Namespace: p.namespace,
-						UID:       types.UID(p.uid),
-					},
+					Name:      p.name,
+					Namespace: p.namespace,
+					UID:       types.UID(p.uid),
 					Spec: v1.PodSpec{
 						ServiceAccountName: p.account,
 						NodeName:           p.node,

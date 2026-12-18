@@ -49,10 +49,8 @@ var _ = framework.CasesDescribe("CA Root Controller", func() {
 
 		// Get root CA from a dummy Certificate using configured issuer
 		cert := &cmapi.Certificate{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      testName,
-				Namespace: cmNamespace,
-			},
+			Name:      testName,
+			Namespace: cmNamespace,
 			Spec: cmapi.CertificateSpec{
 				CommonName: testName,
 				IssuerRef:  f.Config().IssuerRef,
@@ -109,9 +107,7 @@ var _ = framework.CasesDescribe("CA Root Controller", func() {
 	It("should correctly update when a namespace updates and config map changes", func() {
 		By("ensure a newly namespace is propagated")
 		ns := &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "cert-manager-istio-csr-e2e-",
-			},
+			GenerateName: "cert-manager-istio-csr-e2e-",
 		}
 
 		ns, err := f.KubeClientSet.CoreV1().Namespaces().Create(ctx, ns, metav1.CreateOptions{})

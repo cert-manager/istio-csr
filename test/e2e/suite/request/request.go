@@ -60,18 +60,14 @@ var _ = framework.CasesDescribe("Request Authentication", func() {
 		Expect(rootCA).NotTo(BeEmpty(), "expected CA root cert not present")
 
 		ns, err := f.KubeClientSet.CoreV1().Namespaces().Create(context.TODO(), &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "cert-manager-istio-csr-e2e-",
-			},
+			GenerateName: "cert-manager-istio-csr-e2e-",
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
 
 		namespace = ns.Name
 
 		sa, err := f.KubeClientSet.CoreV1().ServiceAccounts(namespace).Create(context.TODO(), &corev1.ServiceAccount{
-			ObjectMeta: metav1.ObjectMeta{
-				GenerateName: "cert-manager-istio-csr-e2e-",
-			},
+			GenerateName: "cert-manager-istio-csr-e2e-",
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
 

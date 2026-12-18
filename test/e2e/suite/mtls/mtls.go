@@ -84,10 +84,8 @@ var _ = framework.CasesDescribe("mTLS correctness", func() {
 			}
 
 			_, err := f.KubeClientSet.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:   ns.name,
-					Labels: injectLabel,
-				},
+				Name:   ns.name,
+				Labels: injectLabel,
 			}, metav1.CreateOptions{})
 			Expect(err).NotTo(HaveOccurred())
 

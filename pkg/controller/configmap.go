@@ -133,7 +133,7 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 		// Watch all Namespaces. Cache whole Namespace to include Phase Status.
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(
 			func(_ context.Context, obj client.Object) []reconcile.Request {
-				return []reconcile.Request{{NamespacedName: types.NamespacedName{Namespace: obj.GetName(), Name: configMapNameIstioRoot}}}
+				return []reconcile.Request{{Namespace: obj.GetName(), Name: configMapNameIstioRoot}}
 			},
 		)).
 
@@ -164,7 +164,7 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 						continue
 					}
 
-					requests = append(requests, ctrl.Request{NamespacedName: types.NamespacedName{Namespace: namespace.Name, Name: configMapNameIstioRoot}})
+					requests = append(requests, ctrl.Request{Namespace: namespace.Name, Name: configMapNameIstioRoot})
 				}
 				return requests
 			},
@@ -222,11 +222,9 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	if apierrors.IsNotFound(err) {
 		log.Info("creating configmap with root CA data")
 		return ctrl.Result{}, c.client.Create(ctx, &corev1.ConfigMap{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:      configMapNameIstioRoot,
-				Namespace: req.Namespace,
-				Labels:    map[string]string{configMapLabelKey: "true"},
-			},
+			Name:      configMapNameIstioRoot,
+			Namespace: req.Namespace,
+			Labels:    map[string]string{configMapLabelKey: "true"},
 			Data: map[string]string{
 				"root-cert.pem": rootCAsPEM,
 			},

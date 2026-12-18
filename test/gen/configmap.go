@@ -26,10 +26,8 @@ type ConfigMapModifier func(*corev1.ConfigMap)
 func ConfigMap(name string, mods ...ConfigMapModifier) *corev1.ConfigMap {
 	c := &corev1.ConfigMap{
 		ObjectMeta: ObjectMeta(name),
-		TypeMeta: metav1.TypeMeta{
-			Kind:       "ConfigMap",
-			APIVersion: "v1",
-		},
+		Kind:       "ConfigMap",
+		APIVersion: "v1",
 	}
 	for _, mod := range mods {
 		mod(c)

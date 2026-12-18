@@ -214,11 +214,9 @@ func (m *manager) Sign(ctx context.Context, identities string, csrPEM []byte, du
 	}
 
 	cr := &cmapi.CertificateRequest{
-		ObjectMeta: metav1.ObjectMeta{
-			GenerateName: "istio-csr-",
-			Annotations: map[string]string{
-				identityAnnotation: identities,
-			},
+		GenerateName: "istio-csr-",
+		Annotations: map[string]string{
+			identityAnnotation: identities,
 		},
 		Spec: cmapi.CertificateRequestSpec{
 			Duration: &metav1.Duration{
