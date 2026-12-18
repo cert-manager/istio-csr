@@ -51,11 +51,9 @@ var _ = framework.CasesDescribe("runtime configuration", func() {
 
 	JustBeforeEach(func() {
 		_, err := f.KubeClientSet.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				Name: namespaceName,
-				Labels: map[string]string{
-					"istio-injection": "enabled",
-				},
+			Name: namespaceName,
+			Labels: map[string]string{
+				"istio-injection": "enabled",
 			},
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())

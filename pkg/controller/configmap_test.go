@@ -22,10 +22,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	corev1 "k8s.io/api/core/v1"
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes/scheme"
 	"k8s.io/klog/v2/ktesting"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -57,149 +55,149 @@ func Test_Reconcile(t *testing.T) {
 		"if namespace is in a terminating state, ignore": {
 			existingObjects: []runtime.Object{
 				&corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
-					Status:     corev1.NamespaceStatus{Phase: corev1.NamespaceTerminating},
+					Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels,
+					Status: corev1.NamespaceStatus{Phase: corev1.NamespaceTerminating},
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
 				&corev1.Namespace{
-					ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
-					Status:     corev1.NamespaceStatus{Phase: corev1.NamespaceTerminating},
+					Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels,
+					Status: corev1.NamespaceStatus{Phase: corev1.NamespaceTerminating},
 				},
 			},
 		},
 		"if namespace exists, but configmap doesn't, create config map": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "1", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "1", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if namespace and configmap exists, but doesn't have any data, update with data": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       nil,
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"},
+					Data: nil,
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if namespace and configmap exists, but doesn't have the right data, update with data": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": "not-root-ca"},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": "not-root-ca"},
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if namespace and configmap exists with correct data but with extra keys, remove extra keys": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData, "foo": "bar"},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData, "foo": "bar"},
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if namespace and configmap exists with correct data but wrong label, update with correct label": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "false"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData, "foo": "bar"},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "false"},
+					Data: map[string]string{"root-cert.pem": rootCAData, "foo": "bar"},
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "11", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if namespace and configmap exists with correct data, do nothing": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if namespace and configmap exists with correct data and extra labels, do nothing": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true", "foo": "bar"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true", "foo": "bar"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					ObjectMeta: metav1.ObjectMeta{Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true", "foo": "bar"}},
-					Data:       map[string]string{"root-cert.pem": rootCAData},
+					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "10", Labels: map[string]string{"istio.io/config": "true", "foo": "bar"},
+					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},
 		},
 		"if the namespace does not match the selector, do nothing": {
 			existingObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: map[string]string{}}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: map[string]string{}},
 			},
 			expResult: ctrl.Result{},
 			expError:  false,
 			expObjects: []runtime.Object{
-				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "test-ns", ResourceVersion: "10", Labels: map[string]string{}}},
+				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: map[string]string{}},
 			},
 		},
 	}
@@ -220,7 +218,7 @@ func Test_Reconcile(t *testing.T) {
 				rootCAsPEM:        rootCAData,
 			}
 
-			result, err := c.Reconcile(t.Context(), ctrl.Request{NamespacedName: types.NamespacedName{Namespace: "test-ns", Name: "istio-ca-root-cert"}})
+			result, err := c.Reconcile(t.Context(), ctrl.Request{Namespace: "test-ns", Name: "istio-ca-root-cert"})
 			assert.Equalf(t, test.expError, err != nil, "%v", err)
 			assert.Equal(t, test.expResult, result)
 

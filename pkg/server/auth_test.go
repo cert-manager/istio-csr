@@ -36,7 +36,6 @@ import (
 	testUtil "istio.io/istio/pkg/test"
 	"istio.io/istio/pkg/util/sets"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	clientfeatures "k8s.io/client-go/features"
@@ -343,11 +342,9 @@ func TestAuthRequestImpersonation(t *testing.T) {
 			var pods []runtime.Object
 			for _, p := range test.pods {
 				pods = append(pods, &v1.Pod{
-					ObjectMeta: metav1.ObjectMeta{
-						Name:      p.name,
-						Namespace: p.namespace,
-						UID:       types.UID(p.uid),
-					},
+					Name:      p.name,
+					Namespace: p.namespace,
+					UID:       types.UID(p.uid),
 					Spec: v1.PodSpec{
 						ServiceAccountName: p.account,
 						NodeName:           p.node,

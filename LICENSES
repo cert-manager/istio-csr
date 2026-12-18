@@ -117,6 +117,7 @@ github.com/monochromegane/go-gitignore,MIT
 github.com/munnerz/goautoneg,BSD-3-Clause
 github.com/onsi/ginkgo/v2,MIT
 github.com/onsi/gomega,MIT
+github.com/pandatix/go-abnf,MIT
 github.com/peterbourgon/diskv,MIT
 github.com/pkg/errors,BSD-2-Clause
 github.com/pmezard/go-difflib/difflib,BSD-3-Clause

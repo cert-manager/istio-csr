@@ -60,10 +60,8 @@ var _ = framework.CasesDescribe("runtime configuration", func() {
 
 	JustBeforeEach(func() {
 		_, err := f.KubeClientSet.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{
-			ObjectMeta: metav1.ObjectMeta{
-				Name:   namespaceName,
-				Labels: injectLabel,
-			},
+			Name:   namespaceName,
+			Labels: injectLabel,
 		}, metav1.CreateOptions{})
 		Expect(err).NotTo(HaveOccurred())
 
