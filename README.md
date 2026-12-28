@@ -44,7 +44,7 @@ istio-csr has 3 main components: the TLS certificate obtainer, the gRPC server a
 It uses the cert-manager API to create a CertificateRequest resource, which will be picked up by cert-manager and signed by the configured issuer.
 2. The gRPC server is responsible for receiving certificate signing requests from istiod and sending back the signed certificate.
 Herefore, it uses the cert-manager CertificateRequest API to obtain the signed certificate.
-3. The CA bundle distributor is responsible for creating and updating istio-ca-root-cert ConfigMaps in all namespaces (filtered using namespaceSelector).
+3. The CA bundle distributor is responsible for creating and updating `istio-ca-root-cert` ConfigMaps in all namespaces (filtered using `--configmap-namespace-selector`). ConfigMap RBAC (`get`/`list`/`watch`/`create`/`update`/`patch`) is limited to that name: missing objects are created with server-side apply (so `create` works with `resourceNames`), and the manager cache lists/watches with `fieldSelector=metadata.name=istio-ca-root-cert`.
 
 ## Istio Ambient
 

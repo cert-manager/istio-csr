@@ -77,7 +77,8 @@ func Test_Reconcile(t *testing.T) {
 			expObjects: []runtime.Object{
 				&corev1.Namespace{Name: "test-ns", ResourceVersion: "10", Labels: namespaceLabels},
 				&corev1.ConfigMap{
-					Name: "istio-ca-root-cert", Namespace: "test-ns", ResourceVersion: "1", Labels: map[string]string{"istio.io/config": "true"},
+					// Created via server-side apply; fake client leaves ResourceVersion empty.
+					Name: "istio-ca-root-cert", Namespace: "test-ns", Labels: map[string]string{"istio.io/config": "true"},
 					Data: map[string]string{"root-cert.pem": rootCAData},
 				},
 			},

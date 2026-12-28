@@ -9,7 +9,9 @@ rules:
   - ""
   resources:
   - "configmaps"
-  verbs: ["get", "list", "create", "update", "watch"]
+  verbs: ["get", "list", "watch", "create", "update", "patch"]
+  resourceNames:
+  - "istio-ca-root-cert"
 - apiGroups:
   - ""
   resources:

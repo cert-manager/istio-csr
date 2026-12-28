@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"sync"
@@ -26,7 +27,9 @@ import (
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,8 +44,13 @@ import (
 )
 
 const (
-	configMapNameIstioRoot = "istio-ca-root-cert"
+	// ConfigMapNameIstioRoot is the name of the ConfigMap written into mesh
+	// member namespaces containing the Istio root CA. It is hardcoded to match Istio's
+	// expected naming convention.
+	ConfigMapNameIstioRoot = "istio-ca-root-cert"
 	configMapLabelKey      = "istio.io/config"
+	// configMapFieldOwner is the server-side apply field manager for root CA ConfigMaps.
+	configMapFieldOwner = "cert-manager-istio-csr"
 )
 
 type Options struct {
@@ -124,14 +132,13 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 		}).
 		// Reconcile ConfigMaps but only cache metadata
 		For(new(corev1.ConfigMap), builder.OnlyMetadata, builder.WithPredicates(predicate.NewPredicateFuncs(func(obj client.Object) bool {
-			// Only process ConfigMaps with the istio configmap name
-			return obj.GetName() == configMapNameIstioRoot
+			return obj.GetName() == ConfigMapNameIstioRoot
 		}))).
 
 		// Watch all Namespaces. Cache whole Namespace to include Phase Status.
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(
 			func(_ context.Context, obj client.Object) []reconcile.Request {
-				return []reconcile.Request{{Namespace: obj.GetName(), Name: configMapNameIstioRoot}}
+				return []reconcile.Request{{Namespace: obj.GetName(), Name: ConfigMapNameIstioRoot}}
 			},
 		)).
 
@@ -162,7 +169,7 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 						continue
 					}
 
-					requests = append(requests, ctrl.Request{Namespace: namespace.Name, Name: configMapNameIstioRoot})
+					requests = append(requests, ctrl.Request{Namespace: namespace.Name, Name: ConfigMapNameIstioRoot})
 				}
 				return requests
 			},
@@ -175,7 +182,7 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 // Reconcile is the main ConfigMap Reconcile loop. It will ensure that the
 // istio ConfigMap exists, and has the correct CA entry.
 func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := c.log.WithValues("namespace", req.Namespace, "configmap", configMapNameIstioRoot)
+	log := c.log.WithValues("namespace", req.Namespace, "configmap", ConfigMapNameIstioRoot)
 	log.V(3).Info("syncing configmap")
 
 	// Check Namespace is not deleted and is not in a terminating state.
@@ -214,19 +221,13 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 
 	// Check ConfigMap exists, and has the correct data.
 	var configMap corev1.ConfigMap
-	err = c.client.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: configMapNameIstioRoot}, &configMap)
+	err = c.client.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: ConfigMapNameIstioRoot}, &configMap)
 
-	// If the ConfigMap doesn't exist, create it with the correct data
+	// New/missing ConfigMap: create via server-side apply so the request hits the named
+	// endpoint, which is configured in RBAC resourceNames.
 	if apierrors.IsNotFound(err) {
 		log.Info("creating configmap with root CA data")
-		return ctrl.Result{}, c.client.Create(ctx, &corev1.ConfigMap{
-			Name:      configMapNameIstioRoot,
-			Namespace: req.Namespace,
-			Labels:    map[string]string{configMapLabelKey: "true"},
-			Data: map[string]string{
-				"root-cert.pem": rootCAsPEM,
-			},
-		})
+		return ctrl.Result{}, c.applyRootCAConfigMap(ctx, req.Namespace, rootCAsPEM)
 	}
 
 	if err != nil {
@@ -271,4 +272,27 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 	log.V(3).Info("no update needed")
 
 	return ctrl.Result{}, nil
+}
+
+// applyRootCAConfigMap creates istio-ca-root-cert with server-side apply.
+// Existing ConfigMaps are updated with client.Update so data keys can be fully replaced.
+func (c *configmap) applyRootCAConfigMap(ctx context.Context, namespace, rootCAsPEM string) error {
+	cm := &corev1.ConfigMap{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "v1",
+			Kind:       "ConfigMap",
+		},
+		Name:      ConfigMapNameIstioRoot,
+		Namespace: namespace,
+		Labels:    map[string]string{configMapLabelKey: "true"},
+		Data: map[string]string{
+			"root-cert.pem": rootCAsPEM,
+		},
+	}
+	body, err := json.Marshal(cm)
+	if err != nil {
+		return err
+	}
+	return c.client.Patch(ctx, cm, client.RawPatch(types.ApplyPatchType, body),
+		client.FieldOwner(configMapFieldOwner))
 }
