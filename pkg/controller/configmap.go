@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"sync"
@@ -26,7 +27,9 @@ import (
 	"github.com/go-logr/logr"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/builder"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -41,9 +44,30 @@ import (
 )
 
 const (
-	configMapNameIstioRoot = "istio-ca-root-cert"
-	configMapLabelKey      = "istio.io/config"
+	// ConfigMapNameIstioRoot is the name of the ConfigMap written into mesh
+	// member namespaces containing the Istio root CA. It is hardcoded to match Istio's
+	// expected naming convention.
+	ConfigMapNameIstioRoot = "istio-ca-root-cert"
+
+	// configMapLabelKey is required by Istio workloads consuming the root CA ConfigMap.
+	// Because Istio's namespace controller also applies this label, it cannot be used as
+	// an ownership marker when pruning or cleaning up ConfigMaps.
+	configMapLabelKey = "istio.io/config"
+
+	// configMapManagedByLabelKey identifies ConfigMaps managed by this controller.
+	// Cleanup only deletes objects that carry this label.
+	configMapManagedByLabelKey = "istio-csr.cert-manager.io/managed"
+
+	// configMapFieldOwner is the server-side apply field manager for root CA ConfigMaps.
+	configMapFieldOwner = "cert-manager-istio-csr"
 )
+
+func istioRootConfigMapLabels() map[string]string {
+	return map[string]string{
+		configMapLabelKey:          "true",
+		configMapManagedByLabelKey: "true",
+	}
+}
 
 type Options struct {
 	// TLS is the tls provider that is used for updating the config map.
@@ -124,14 +148,13 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 		}).
 		// Reconcile ConfigMaps but only cache metadata
 		For(new(corev1.ConfigMap), builder.OnlyMetadata, builder.WithPredicates(predicate.NewPredicateFuncs(func(obj client.Object) bool {
-			// Only process ConfigMaps with the istio configmap name
-			return obj.GetName() == configMapNameIstioRoot
+			return obj.GetName() == ConfigMapNameIstioRoot
 		}))).
 
 		// Watch all Namespaces. Cache whole Namespace to include Phase Status.
 		Watches(&corev1.Namespace{}, handler.EnqueueRequestsFromMapFunc(
 			func(_ context.Context, obj client.Object) []reconcile.Request {
-				return []reconcile.Request{{Namespace: obj.GetName(), Name: configMapNameIstioRoot}}
+				return []reconcile.Request{{Namespace: obj.GetName(), Name: ConfigMapNameIstioRoot}}
 			},
 		)).
 
@@ -162,7 +185,7 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 						continue
 					}
 
-					requests = append(requests, ctrl.Request{Namespace: namespace.Name, Name: configMapNameIstioRoot})
+					requests = append(requests, ctrl.Request{Namespace: namespace.Name, Name: ConfigMapNameIstioRoot})
 				}
 				return requests
 			},
@@ -175,7 +198,7 @@ func AddConfigMapController(ctx context.Context, log logr.Logger, opts Options) 
 // Reconcile is the main ConfigMap Reconcile loop. It will ensure that the
 // istio ConfigMap exists, and has the correct CA entry.
 func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	log := c.log.WithValues("namespace", req.Namespace, "configmap", configMapNameIstioRoot)
+	log := c.log.WithValues("namespace", req.Namespace, "configmap", ConfigMapNameIstioRoot)
 	log.V(3).Info("syncing configmap")
 
 	// Check Namespace is not deleted and is not in a terminating state.
@@ -190,17 +213,15 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 		return ctrl.Result{}, err
 	}
 
-	// Ignore namespace that does not match the selector
-	if !c.namespaceSelector.Matches(labels.Set(namespace.GetLabels())) {
-		c.log.V(3).
-			WithValues("selector", c.namespaceSelector.String(), "namespace", namespace.GetName()).
-			Info("Ignoring namespace because it does not match the selector")
+	// Skip sync and cleanup while the namespace is deleting.
+	if !namespace.DeletionTimestamp.IsZero() || namespace.Status.Phase == corev1.NamespaceTerminating {
+		log.V(2).WithValues("phase", namespace.Status.Phase).Info("skipping sync for namespace as it is terminating")
 		return ctrl.Result{}, nil
 	}
 
-	if namespace.Status.Phase == corev1.NamespaceTerminating {
-		log.V(2).WithValues("phase", corev1.NamespaceTerminating).Info("skipping sync for namespace as it is terminating")
-		return ctrl.Result{}, nil
+	// Namespace no longer matches the selector: remove any leftover root CA ConfigMap.
+	if !c.namespaceSelector.Matches(labels.Set(namespace.GetLabels())) {
+		return c.deleteRootCAConfigMapIfPresent(ctx, log, req.Namespace)
 	}
 
 	c.rootCAsMu.RLock()
@@ -214,19 +235,13 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 
 	// Check ConfigMap exists, and has the correct data.
 	var configMap corev1.ConfigMap
-	err = c.client.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: configMapNameIstioRoot}, &configMap)
+	err = c.client.Get(ctx, client.ObjectKey{Namespace: req.Namespace, Name: ConfigMapNameIstioRoot}, &configMap)
 
-	// If the ConfigMap doesn't exist, create it with the correct data
+	// New/missing ConfigMap: create via server-side apply so the request hits the named
+	// endpoint, which is configured in RBAC resourceNames.
 	if apierrors.IsNotFound(err) {
 		log.Info("creating configmap with root CA data")
-		return ctrl.Result{}, c.client.Create(ctx, &corev1.ConfigMap{
-			Name:      configMapNameIstioRoot,
-			Namespace: req.Namespace,
-			Labels:    map[string]string{configMapLabelKey: "true"},
-			Data: map[string]string{
-				"root-cert.pem": rootCAsPEM,
-			},
-		})
+		return ctrl.Result{}, c.applyRootCAConfigMap(ctx, req.Namespace, rootCAsPEM)
 	}
 
 	if err != nil {
@@ -257,9 +272,13 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 		updateNeeded = true
 	}
 
-	// If the ConfigMap doesn't have the expected label, update.
+	// Ensure both the Istio compatibility label and ownership marker are set.
 	if v, ok := configMap.Labels[configMapLabelKey]; !ok || v != "true" {
 		configMap.Labels[configMapLabelKey] = "true"
+		updateNeeded = true
+	}
+	if v, ok := configMap.Labels[configMapManagedByLabelKey]; !ok || v != "true" {
+		configMap.Labels[configMapManagedByLabelKey] = "true"
 		updateNeeded = true
 	}
 
@@ -270,5 +289,65 @@ func (c *configmap) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resul
 
 	log.V(3).Info("no update needed")
 
+	return ctrl.Result{}, nil
+}
+
+// applyRootCAConfigMap creates istio-ca-root-cert with server-side apply.
+// Existing ConfigMaps are updated with client.Update so data keys can be fully replaced.
+func (c *configmap) applyRootCAConfigMap(ctx context.Context, namespace, rootCAsPEM string) error {
+	cm := &corev1.ConfigMap{
+		TypeMeta: metav1.TypeMeta{
+			APIVersion: "v1",
+			Kind:       "ConfigMap",
+		},
+		Name:      ConfigMapNameIstioRoot,
+		Namespace: namespace,
+		Labels:    istioRootConfigMapLabels(),
+		Data: map[string]string{
+			"root-cert.pem": rootCAsPEM,
+		},
+	}
+	body, err := json.Marshal(cm)
+	if err != nil {
+		return err
+	}
+	return c.client.Patch(ctx, cm, client.RawPatch(types.ApplyPatchType, body),
+		client.FieldOwner(configMapFieldOwner))
+}
+
+// deleteRootCAConfigMapIfPresent removes istio-ca-root-cert when the namespace no longer
+// matches --configmap-namespace-selector. It only deletes ConfigMaps this controller
+// owns (labeled istio-csr.cert-manager.io/managed=true).
+func (c *configmap) deleteRootCAConfigMapIfPresent(ctx context.Context, log logr.Logger, namespace string) (ctrl.Result, error) {
+	var configMap corev1.ConfigMap
+	err := c.client.Get(ctx, client.ObjectKey{Namespace: namespace, Name: ConfigMapNameIstioRoot}, &configMap)
+	// NotFound: ConfigMap does not exist, so nothing to clean up.
+	// Forbidden/Unauthorized: Missing RBAC permissions to read the ConfigMap;
+	// skip cleanup and do not requeue since permissions won't change on retry.
+	if apierrors.IsNotFound(err) || apierrors.IsForbidden(err) || apierrors.IsUnauthorized(err) {
+		log.V(3).Info("namespace does not match selector and ConfigMap is absent or is not accessible")
+		return ctrl.Result{}, nil
+	}
+	if err != nil {
+		return ctrl.Result{}, err
+	}
+
+	if val, exists := configMap.Labels[configMapManagedByLabelKey]; !exists || val != "true" {
+		log.V(2).Info("namespace does not match selector; ignoring ConfigMap not managed by istio-csr",
+			"selector", c.namespaceSelector.String())
+		return ctrl.Result{}, nil
+	}
+
+	log.Info("deleting ConfigMap from the namespace which no longer matches selector",
+		"selector", c.namespaceSelector.String())
+	// Constrain the delete to the exact object version that passed the ownership check.
+	// If the ConfigMap is concurrently replaced or relabeled, the API server returns a
+	// Conflict error (requeued by the standard error path) instead of deleting an unmanaged resource.
+	if err := c.client.Delete(ctx, &configMap, client.Preconditions{
+		UID:             &configMap.UID,
+		ResourceVersion: &configMap.ResourceVersion,
+	}); err != nil && !apierrors.IsNotFound(err) {
+		return ctrl.Result{}, err
+	}
 	return ctrl.Result{}, nil
 }
